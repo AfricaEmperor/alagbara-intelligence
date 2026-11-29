@@ -1,0 +1,1 @@
+export const metadata = { title: 'Multi-Media Ingestion | ALAGBARA Barbados', description: 'Multi-modal intake, provenance, extraction and evidence materialization.' };\nexport default function IngestionLayout({ children }) { return children; }\n

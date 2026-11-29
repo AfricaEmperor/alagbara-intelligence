@@ -46,7 +46,7 @@ export default function BarbadosMarketConsole(){
       <p className={styles.lede}>One reconstruction methodology. Seven market branches. A shared intelligence graph. Discover reality before deciding what to build, enter, partner with or pursue.</p>
       <div className={styles.headerStats}><div><b>07</b><span>market branches</span></div><div><b>10</b><span>reconstruction layers</span></div><div><b>03</b><span>capability systems</span></div></div>
     </header>
-    <nav className={styles.nav}>
+    <nav className={styles.nav}><a href='/barbados/ingestion' style={{marginLeft:'auto',border:'1px solid #354652',borderRadius:9,padding:'10px 14px',color:'#a9c6b4',fontSize:12,textDecoration:'none'}}>Multi-media ingestion ↗</a>
       <button className={view==='markets'?styles.active:''} onClick={()=>setView('markets')}>Markets</button>
       <button className={view==='method'?styles.active:''} onClick={()=>setView('method')}>Methodology</button>
       <button className={view==='capabilities'?styles.active:''} onClick={()=>setView('capabilities')}>Capabilities</button>
