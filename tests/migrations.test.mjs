@@ -1,6 +1,6 @@
 // Contract between the route and the canonical database. The functions below
 // are defined in AfricaEmperor/alagbara,
-// supabase/migrations/20261216170000_big_intelligence_canonical.sql, where a
+// supabase/migrations/20261216200414_big_intelligence_canonical.sql, where a
 // replay test checks they exist and are executable by service_role only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -10,7 +10,7 @@ exactly as recovered (see draft PR #2, `docs/SCHEMA_RECONCILIATION.md`).
 That project is paused and is being consolidated into **ALAGBARA Development**
 (`pvpaxhaflkdvcxghpndz`), the single ALAGBARA database. The intelligence
 endpoint's schema now lives in the AfricaEmperor/alagbara repository:
-`supabase/migrations/20261216170000_big_intelligence_canonical.sql`.
+`supabase/migrations/20261216200414_big_intelligence_canonical.sql`.
 
 On 2026-12-16 these 15 files replayed cleanly on a disposable PostgreSQL 16.
 That replay showed `anon` able to execute `create_big_intelligence_request`,

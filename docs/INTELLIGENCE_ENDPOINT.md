@@ -6,7 +6,7 @@
 
 ALAGBARA Development is the single ALAGBARA database. The endpoint's tables and
 functions are defined there by AfricaEmperor/alagbara
-`supabase/migrations/20261216170000_big_intelligence_canonical.sql`
+`supabase/migrations/20261216200414_big_intelligence_canonical.sql`
 (audit: `supabase/INTELLIGENCE_CONSOLIDATION.md` in that repo). The legacy
 `alagbara-intelligence` project is paused and is not a target; its recovered
 migrations are kept as evidence in `supabase/legacy/alagbara-intelligence/`.
@@ -21,7 +21,7 @@ migrations are kept as evidence in `supabase/legacy/alagbara-intelligence/`.
 
 ## Deploy order (each step needs the owner's go-ahead)
 
-1. Apply the canonical migration to ALAGBARA Development.
+1. Done 2026-12-16: the canonical migration is applied to ALAGBARA Development and its privileges were checked live.
 2. On the Vercel project `alagbara-intelligence`, set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` for ALAGBARA Development, and `RATE_LIMIT_SALT` (optionally the limit and origin settings).
 3. Deploy this branch and send one real request from Ask BIG.
 

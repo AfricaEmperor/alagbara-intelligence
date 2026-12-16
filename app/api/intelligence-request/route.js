@@ -57,7 +57,7 @@ export async function POST(request) {
 
   // Server-only credentials for ALAGBARA Development, the canonical ALAGBARA
   // database. Its intelligence RPCs (AfricaEmperor/alagbara migration
-  // 20261216170000) are executable by service_role only, so the public key is
+  // 20261216200414) are executable by service_role only, so the public key is
   // not accepted. There is deliberately no fallback to the browser-side URL,
   // which still points the field-observation page at the legacy project.
   const supabaseUrl = process.env.SUPABASE_URL;
