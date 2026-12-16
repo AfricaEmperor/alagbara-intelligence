@@ -55,10 +55,12 @@ export async function POST(request) {
   if (!input.ok) return json({ error: input.error }, 400, headers);
   const { question, market, decision, useful } = input.value;
 
-  // Server-only credentials. The public anon key is no longer accepted: since
-  // migration 20261216120000 every lifecycle function is executable by
-  // service_role only. This key must never reach browser code.
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  // Server-only credentials for ALAGBARA Development, the canonical ALAGBARA
+  // database. Its intelligence RPCs (AfricaEmperor/alagbara migration
+  // 20261216170000) are executable by service_role only, so the public key is
+  // not accepted. There is deliberately no fallback to the browser-side URL,
+  // which still points the field-observation page at the legacy project.
+  const supabaseUrl = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !serviceKey) return json({ error: 'Supabase server environment is incomplete / environnement serveur Supabase incomplet' }, 500, headers);
   const openaiKey = process.env.OPENAI_API_KEY;

@@ -6,8 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --import ./tests/helpers/register.mjs --test tests/*.test.mjs",
-    "test:db": "bash tests/db/replay.sh"
+    "test": "node --import ./tests/helpers/register.mjs --test tests/*.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.56.0",
