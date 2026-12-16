@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --import ./tests/helpers/register.mjs --test tests/*.test.mjs"
+    "test": "node --import ./tests/helpers/register.mjs --test tests/*.test.mjs ail/*.test.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.56.0",

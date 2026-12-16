@@ -19,6 +19,15 @@ migrations are kept as evidence in `supabase/legacy/alagbara-intelligence/`.
 - **Rate limit.** `admit_big_intelligence_request` is checked before anything is stored or any model is called. Clients are identified by a salted SHA-256 of their IP; raw IPs are never stored. Over the limit, the route returns 429.
 - **Input caps.** `market`, `decision` and `useful` are limited to 1000 characters.
 
+## EmpireOps and AIL (ported from the live branch)
+
+The live site runs `feat/ail-runtime-v0.2` (commit `d7cfca9`), not `main`. Its EmpireOps loop and AIL envelope are ported here so going live from this branch loses nothing:
+
+- `empireOpsLoop.js` and `ail/` are copied unchanged from `d7cfca9`.
+- After completion, the intelligence route creates the loop (signal, pulse, effect) and saves it with `write_big_intelligence_empire_ops`. The response carries `empire_ops` (loop id, status, event count, token) and `ail`, as before.
+- The EmpireOps token is now a fresh 32-byte random value, stored by the database only as a SHA-256 hash. The legacy branch reused the request nonce and stored it in clear.
+- `POST /api/empire-ops` advances the loop (`human_decision`, `execution`, `result`, `next_signal`) for whoever holds the token. It uses the server key only, and the database refuses any write that changes or drops existing events.
+
 ## Deploy order (each step needs the owner's go-ahead)
 
 1. Done 2026-12-16: the canonical migration is applied to ALAGBARA Development and its privileges were checked live.

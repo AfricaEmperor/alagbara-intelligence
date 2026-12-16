@@ -1,4 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
+import { randomBytes } from 'node:crypto';
+import { buildAILEnvelope, validateAIL } from '../../../ail/runtime.js';
+import { createLoop, createPulse, mapEffect } from '../../../empireOpsLoop.js';
 import { normalizeInput, clientHash, corsHeaders, parseScout, parseAnalysis, validatedEvidence, readPositiveInt } from '../../../lib/intelligence.mjs';
 
 const SCOUT_SYSTEM = `You are SCOUT, the evidence-retrieval layer of ALAGBARA. Your job is to observe current external reality, not to analyze or recommend.
@@ -107,10 +110,25 @@ export async function POST(request) {
     const raw = await callANA(openaiKey, JSON.stringify({ request: requestContext, evidence_ledger: evidence, scout_unknowns: scoutParsed.value.unknowns || [] }), model);
     const parsed = parseAnalysis(raw); if (!parsed.ok) throw new Error(parsed.reason); const a = parsed.value;
 
+    const ail = buildAILEnvelope({ request: { id: requestId, question, market: market || null, decision: decision || null }, scout: scoutParsed.value, intelligence: a });
+    const ailValidation = validateAIL(ail);
+    if (!ailValidation.ok) throw new Error('AIL validation failed / validation AIL échouée: ' + ailValidation.errors.join('; '));
+
     const { data: completed, error: completionError } = await supabase.rpc('complete_big_intelligence_request', { p_id: requestId, p_nonce: intake.internal_nonce, p_status: 'response_ready', p_pulse: a.pulse, p_facts: a.facts, p_unknowns: a.unknowns, p_assumptions: a.assumptions, p_analysis: a.analysis, p_recommendation: a.recommendation, p_risks: a.risks, p_confidence: a.confidence, p_outcome: null });
     if (completionError || completed !== true) throw new Error('Reasoning succeeded but persistence completion failed / le raisonnement a réussi mais la finalisation a échoué: ' + (completionError?.message || 'request could not be updated'));
 
-    return json({ request_id: requestId, status: 'response_ready', scout: { observed_at: scoutParsed.value.observed_at, evidence_count: evidence.length, sources: evidence.map(({ request_id: _id, ...item }) => item) }, intelligence: a }, 200, headers);
+    // EmpireOps loop. The token is a fresh random capability, returned once to
+    // the caller and stored by the database only as a SHA-256 hash. (The legacy
+    // branch reused the request nonce and stored it in clear.)
+    const loop = createLoop({ signal: question, source: 'ALAGBARA_INTELLIGENCE_RUNTIME', actor: 'SCOUT' });
+    createPulse(loop, { observed: a.pulse, facts: a.facts, unknowns: a.unknowns, assumptions: a.assumptions, evidence: evidence.map(item => item.source_url) });
+    mapEffect(loop, { effects: [a.recommendation], risks: a.risks, opportunities: [a.recommendation] });
+    loop.state.lifecycle = loop.status;
+    const empireOpsToken = randomBytes(32).toString('base64url');
+    const { data: loopSaved, error: loopError } = await supabase.rpc('write_big_intelligence_empire_ops', { p_id: requestId, p_token: empireOpsToken, p_loop_id: loop.loop_id, p_status: loop.status, p_state: loop.state, p_events: loop.events });
+    if (loopError || loopSaved !== true) throw new Error('EmpireOps initialization failed / initialisation EmpireOps échouée: ' + (loopError?.message || 'not authorized'));
+
+    return json({ request_id: requestId, status: 'response_ready', empire_ops: { loop_id: loop.loop_id, status: loop.status, events: loop.events.length, token: empireOpsToken }, scout: { observed_at: scoutParsed.value.observed_at, evidence_count: evidence.length, sources: evidence.map(({ request_id: _id, ...item }) => item) }, intelligence: a, ail }, 200, headers);
   } catch (error) {
     console.error('[intelligence-request]', requestId, error);
     return json({ error: error.message || 'Intelligence processing failed after request persistence / échec du traitement après enregistrement', request_id: requestId }, 502, headers);

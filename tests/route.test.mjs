@@ -38,6 +38,7 @@ function happyRpc(overrides = {}) {
       case 'update_big_intelligence_request_status': return { data: true, error: null };
       case 'record_big_intelligence_evidence': return { data: args.p_evidence.length, error: null };
       case 'complete_big_intelligence_request': return { data: true, error: null };
+      case 'write_big_intelligence_empire_ops': return { data: true, error: null };
       default: return { data: null, error: { message: 'unexpected rpc ' + name } };
     }
   };
@@ -62,7 +63,15 @@ test('a valid request runs the whole lifecycle with the server key only', async 
   const client = calls.find(c => c.type === 'client');
   assert.equal(client.key, 'service-key');
   const rpcs = calls.filter(c => c.type === 'rpc').map(c => c.name);
-  assert.deepEqual(rpcs, ['admit_big_intelligence_request', 'create_big_intelligence_request', 'update_big_intelligence_request_status', 'record_big_intelligence_evidence', 'update_big_intelligence_request_status', 'update_big_intelligence_request_status', 'complete_big_intelligence_request']);
+  assert.deepEqual(rpcs, ['admit_big_intelligence_request', 'create_big_intelligence_request', 'update_big_intelligence_request_status', 'record_big_intelligence_evidence', 'update_big_intelligence_request_status', 'update_big_intelligence_request_status', 'complete_big_intelligence_request', 'write_big_intelligence_empire_ops']);
+  assert.equal(typeof body.ail, 'object', 'AIL envelope returned');
+  assert.ok(body.ail);
+  const write = calls.find(c => c.name === 'write_big_intelligence_empire_ops').args;
+  assert.equal(write.p_token, body.empire_ops.token);
+  assert.notEqual(write.p_token, 'nonce-1', 'EmpireOps token is not the request nonce');
+  assert.ok(write.p_token.length >= 32);
+  assert.equal(body.empire_ops.status, 'EFFECT_MAPPED');
+  assert.equal(write.p_events.length, 3);
   assert.ok(!rpcs.includes('get_recent_big_intelligence_memory'), 'no cross-client memory read');
   const anaInput = JSON.parse(sent[1].input[1].content[0].text);
   assert.equal(anaInput.recent_intelligence_memory, undefined, 'no other clients in the prompt');
@@ -108,4 +117,12 @@ test('a failed status update stops the request instead of continuing silently', 
   assert.equal(res.status, 502);
   assert.equal((await res.json()).request_id, 'req-1');
   assert.equal(fetched, false);
+});
+
+test('a failed EmpireOps write fails the request, as on the live branch', async () => {
+  happyRpc({ write_big_intelligence_empire_ops: () => ({ data: false, error: null }) });
+  fakeOpenAI();
+  const res = await POST(post({ question: 'q' }));
+  assert.equal(res.status, 502);
+  assert.match((await res.json()).error, /EmpireOps initialization failed/);
 });
