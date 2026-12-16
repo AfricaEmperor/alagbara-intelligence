@@ -1,4 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
+import { randomBytes } from 'node:crypto';
+import { buildAILEnvelope, validateAIL } from '../../../ail/runtime.js';
+import { createLoop, createPulse, mapEffect } from '../../../empireOpsLoop.js';
+import { normalizeInput, clientHash, corsHeaders, parseScout, parseAnalysis, validatedEvidence, readPositiveInt } from '../../../lib/intelligence.mjs';
 
 const SCOUT_SYSTEM = `You are SCOUT, the evidence-retrieval layer of ALAGBARA. Your job is to observe current external reality, not to analyze or recommend.
 
@@ -40,61 +44,102 @@ CONFIDENCE — low, medium, or high based on evidence quality.
 Return ONLY raw JSON matching exactly:
 {"pulse":"English text\\nFR: Texte français","facts":["English observed fact\\nFR: Fait observé français"],"unknowns":["English unknown\\nFR: Inconnue française"],"assumptions":["English derived/assumption\\nFR: Déduction/hypothèse française"],"analysis":"English analysis\\nFR: Analyse française","recommendation":"English next step\\nFR: Prochaine étape en français","risks":["English risk\\nFR: Risque français"],"confidence":"low|medium|high"}`;
 
-export async function OPTIONS() { return new Response(null, { status: 204, headers: corsHeaders() }); }
+const DEFAULT_MODEL = 'gpt-5.6-sol';
+
+export async function OPTIONS(request) { return new Response(null, { status: 204, headers: corsHeaders(request.headers.get('origin'), process.env.ALLOWED_ORIGINS) }); }
 
 export async function POST(request) {
-  const headers = corsHeaders(); let requestId = null; let intake = null;
+  const headers = corsHeaders(request.headers.get('origin'), process.env.ALLOWED_ORIGINS);
+  let requestId = null; let intake = null;
+
+  let body;
+  try { body = await request.json(); } catch (_) { return json({ error: 'request body must be valid JSON / le corps de la requête doit être un JSON valide' }, 400, headers); }
+  const input = normalizeInput(body);
+  if (!input.ok) return json({ error: input.error }, 400, headers);
+  const { question, market, decision, useful } = input.value;
+
+  // Server-only credentials for ALAGBARA Development, the canonical ALAGBARA
+  // database. Its intelligence RPCs (AfricaEmperor/alagbara migration
+  // 20261216200414) are executable by service_role only, so the public key is
+  // not accepted. There is deliberately no fallback to the browser-side URL,
+  // which still points the field-observation page at the legacy project.
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !serviceKey) return json({ error: 'Supabase server environment is incomplete / environnement serveur Supabase incomplet' }, 500, headers);
+  const openaiKey = process.env.OPENAI_API_KEY;
+  if (!openaiKey) return json({ error: 'OpenAI environment is incomplete / environnement OpenAI incomplet' }, 500, headers);
+  const salt = process.env.RATE_LIMIT_SALT;
+  if (!salt) return json({ error: 'Rate limit environment is incomplete / environnement de limitation incomplet' }, 500, headers);
+
+  const supabase = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+
+  // Admission control runs before anything is stored or any model is called.
+  const admission = await supabase.rpc('admit_big_intelligence_request', {
+    p_client_hash: clientHash(request.headers, salt),
+    p_per_client_per_hour: readPositiveInt(process.env.RATE_LIMIT_PER_CLIENT_PER_HOUR, 3),
+    p_global_per_day: readPositiveInt(process.env.RATE_LIMIT_GLOBAL_PER_DAY, 50)
+  });
+  if (admission.error) return json({ error: 'Could not check request limits / impossible de vérifier les limites', detail: admission.error.message }, 502, headers);
+  if (admission.data?.admitted !== true) {
+    return json({ error: 'Too many requests, please try again later / trop de demandes, veuillez réessayer plus tard', reason: admission.data?.reason || 'limited' }, 429, { ...headers, 'Retry-After': '3600' });
+  }
+
   try {
-    const body = await request.json();
-    const question = typeof body.question === 'string' ? body.question.trim() : '';
-    const market = typeof body.market === 'string' ? body.market.trim() : '';
-    const decision = typeof body.decision === 'string' ? body.decision.trim() : '';
-    const useful = typeof body.useful === 'string' ? body.useful.trim() : '';
-    if (!question || question.length > 4000) return json({ error: 'question is required and must be 1–4000 characters / la question est obligatoire et doit contenir 1 à 4000 caractères' }, 400, headers);
-
-    const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseKey = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-    if (!supabaseUrl || !supabaseKey) return json({ error: 'Supabase environment is incomplete / environnement Supabase incomplet' }, 500, headers);
-    const openaiKey = process.env.OPENAI_API_KEY;
-    if (!openaiKey) return json({ error: 'OpenAI environment is incomplete / environnement OpenAI incomplet' }, 500, headers);
-
-    const supabase = createClient(supabaseUrl, supabaseKey);
     const intakeResult = await supabase.rpc('create_big_intelligence_request', { p_question: question, p_market: market || null, p_decision: decision || null, p_useful: useful || null, p_source: 'big-consulting-ui' });
     intake = intakeResult.data;
     if (intakeResult.error || !intake?.id || !intake?.internal_nonce) return json({ error: 'Could not persist intelligence request / impossible d’enregistrer la demande d’intelligence', detail: intakeResult.error?.message || 'No request id returned' }, 502, headers);
     requestId = intake.id;
     await setStatus(supabase, requestId, intake.internal_nonce, 'scouting');
 
-    const model = process.env.OPENAI_MODEL || 'gpt-5.6-sol';
-    const scout = await callScout(openaiKey, { request: { id: requestId, question, market: market || null, decision: decision || null, useful: useful || null } }, model);
+    const model = process.env.OPENAI_MODEL || DEFAULT_MODEL;
+    const requestContext = { id: requestId, question, market: market || null, decision: decision || null, useful: useful || null };
+    const scout = await callScout(openaiKey, { request: requestContext }, model);
     const scoutParsed = parseScout(scout.outputText);
     if (!scoutParsed.ok) throw new Error(scoutParsed.reason);
 
-    const sourceUrls = new Set(scout.sourceUrls);
-    const evidence = scoutParsed.value.evidence
-      .filter(item => sourceUrls.has(item.source_url))
-      .map(item => ({ ...item, request_id: requestId }));
+    const evidence = validatedEvidence(scoutParsed.value.evidence, scout.sourceUrls, requestId);
     if (!evidence.length) throw new Error('Scout returned no validated evidence / SCOUT n’a retourné aucune preuve validée');
 
     const { error: evidenceError } = await supabase.rpc('record_big_intelligence_evidence', { p_id: requestId, p_nonce: intake.internal_nonce, p_evidence: evidence });
     if (evidenceError) throw new Error('Could not persist evidence ledger / impossible d’enregistrer le registre de preuves: ' + evidenceError.message);
     await setStatus(supabase, requestId, intake.internal_nonce, 'pulsed');
 
-    const { data: recent, error: recentError } = await supabase.rpc('get_recent_big_intelligence_memory', { p_limit: 5 });
-    if (recentError) throw new Error('Could not read intelligence memory / impossible de lire la mémoire d’intelligence: ' + recentError.message);
-
+    // Cross-request memory is intentionally not read: it held other clients'
+    // questions with no owner boundary. Reasoning uses this request's evidence only.
     await setStatus(supabase, requestId, intake.internal_nonce, 'analyzing');
-    const raw = await callANA(openaiKey, JSON.stringify({ request: { id: requestId, question, market: market || null, decision: decision || null, useful: useful || null }, evidence_ledger: evidence, scout_unknowns: scoutParsed.value.unknowns || [], recent_intelligence_memory: recent || [] }), model);
+    const raw = await callANA(openaiKey, JSON.stringify({ request: requestContext, evidence_ledger: evidence, scout_unknowns: scoutParsed.value.unknowns || [] }), model);
     const parsed = parseAnalysis(raw); if (!parsed.ok) throw new Error(parsed.reason); const a = parsed.value;
+
+    const ail = buildAILEnvelope({ request: { id: requestId, question, market: market || null, decision: decision || null }, scout: scoutParsed.value, intelligence: a });
+    const ailValidation = validateAIL(ail);
+    if (!ailValidation.ok) throw new Error('AIL validation failed / validation AIL échouée: ' + ailValidation.errors.join('; '));
 
     const { data: completed, error: completionError } = await supabase.rpc('complete_big_intelligence_request', { p_id: requestId, p_nonce: intake.internal_nonce, p_status: 'response_ready', p_pulse: a.pulse, p_facts: a.facts, p_unknowns: a.unknowns, p_assumptions: a.assumptions, p_analysis: a.analysis, p_recommendation: a.recommendation, p_risks: a.risks, p_confidence: a.confidence, p_outcome: null });
     if (completionError || completed !== true) throw new Error('Reasoning succeeded but persistence completion failed / le raisonnement a réussi mais la finalisation a échoué: ' + (completionError?.message || 'request could not be updated'));
 
-    return json({ request_id: requestId, status: 'response_ready', scout: { observed_at: scoutParsed.value.observed_at, evidence_count: evidence.length, sources: evidence.map(({ request_id: _id, ...item }) => item) }, intelligence: a }, 200, headers);
+    // EmpireOps loop. The token is a fresh random capability, returned once to
+    // the caller and stored by the database only as a SHA-256 hash. (The legacy
+    // branch reused the request nonce and stored it in clear.)
+    const loop = createLoop({ signal: question, source: 'ALAGBARA_INTELLIGENCE_RUNTIME', actor: 'SCOUT' });
+    createPulse(loop, { observed: a.pulse, facts: a.facts, unknowns: a.unknowns, assumptions: a.assumptions, evidence: evidence.map(item => item.source_url) });
+    mapEffect(loop, { effects: [a.recommendation], risks: a.risks, opportunities: [a.recommendation] });
+    loop.state.lifecycle = loop.status;
+    const empireOpsToken = randomBytes(32).toString('base64url');
+    const { data: loopSaved, error: loopError } = await supabase.rpc('write_big_intelligence_empire_ops', { p_id: requestId, p_token: empireOpsToken, p_loop_id: loop.loop_id, p_status: loop.status, p_state: loop.state, p_events: loop.events });
+    if (loopError || loopSaved !== true) throw new Error('EmpireOps initialization failed / initialisation EmpireOps échouée: ' + (loopError?.message || 'not authorized'));
+
+    return json({ request_id: requestId, status: 'response_ready', empire_ops: { loop_id: loop.loop_id, status: loop.status, events: loop.events.length, token: empireOpsToken }, scout: { observed_at: scoutParsed.value.observed_at, evidence_count: evidence.length, sources: evidence.map(({ request_id: _id, ...item }) => item) }, intelligence: a, ail }, 200, headers);
   } catch (error) {
-    console.error('[intelligence-request]', error);
+    console.error('[intelligence-request]', requestId, error);
     return json({ error: error.message || 'Intelligence processing failed after request persistence / échec du traitement après enregistrement', request_id: requestId }, 502, headers);
   }
+}
+
+// Restored: this helper was removed in 330a196 while the route kept calling it,
+// so every request threw a ReferenceError right after intake.
+async function setStatus(supabase, id, nonce, status) {
+  const { data, error } = await supabase.rpc('update_big_intelligence_request_status', { p_id: id, p_nonce: nonce, p_status: status });
+  if (error || data !== true) throw new Error('Could not advance intelligence status to ' + status + ' / impossible de faire avancer le statut: ' + (error?.message || 'request not found'));
 }
 
 async function callScout(apiKey, userContent, model) {
@@ -133,30 +178,4 @@ async function parseOpenAIResponse(response, stage) {
   return { outputText, sourceUrls: [...new Set(sourceUrls)] };
 }
 
-function parseScout(text) {
-  const clean = String(text || '').replace(/```json|```/g, '').trim();
-  try {
-    const value = JSON.parse(clean);
-    if (!value || typeof value !== 'object' || !Array.isArray(value.evidence)) return { ok: false, reason: 'Scout response was not a valid evidence object / réponse SCOUT invalide' };
-    if (typeof value.observed_at !== 'string' || !value.observed_at.trim()) value.observed_at = new Date().toISOString();
-    value.unknowns = Array.isArray(value.unknowns) ? value.unknowns : [];
-    value.evidence = value.evidence.filter(item => item && typeof item === 'object' && typeof item.source_url === 'string' && typeof item.claim === 'string' && item.source_url.startsWith('http'));
-    if (!value.evidence.length) return { ok: false, reason: 'Scout returned no usable evidence / SCOUT n’a retourné aucune preuve exploitable' };
-    return { ok: true, value };
-  } catch (error) { return { ok: false, reason: 'Scout response was not valid JSON / réponse SCOUT JSON invalide: ' + error.message }; }
-}
-
-function parseAnalysis(text) {
-  const clean = String(text || '').replace(/```json|```/g, '').trim();
-  try {
-    const value = JSON.parse(clean);
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, reason: 'model response was not an object / la réponse du modèle n’est pas un objet' };
-    for (const field of ['facts','unknowns','assumptions','risks']) if (!Array.isArray(value[field])) return { ok:false, reason: field+' must be an array / doit être un tableau' };
-    for (const field of ['pulse','analysis','recommendation']) if (typeof value[field] !== 'string' || !value[field].trim()) return { ok:false, reason: field+' must be a non-empty string / doit être une chaîne non vide' };
-    if (!['low','medium','high'].includes(value.confidence)) return {ok:false,reason:'confidence must be low, medium, or high / doit être low, medium ou high'};
-    return {ok:true,value};
-  } catch (error) { return {ok:false,reason:'model response was not valid JSON / réponse JSON invalide: '+error.message}; }
-}
-
-function corsHeaders() { return {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type','Access-Control-Allow-Methods':'POST, OPTIONS','Content-Type':'application/json'}; }
-function json(body,status,headers) { return new Response(JSON.stringify(body), {status,headers}); }
+function json(body, status, headers) { return new Response(JSON.stringify(body), { status, headers }); }
